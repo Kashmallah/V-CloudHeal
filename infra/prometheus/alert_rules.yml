@@ -1,0 +1,41 @@
+# Prometheus Alert Rules - V-CloudHeal Self-Healing & Auto-Scaling Triggers
+groups:
+  - name: vcloudheal_self_healing
+    rules:
+      - alert: InstanceDown
+        expr: up{job="node_exporter"} == 0
+        for: 4s
+        labels:
+          severity: critical
+        annotations:
+          summary: "VM instance {{ $labels.vm_id }} ({{ $labels.instance }}) is unreachable"
+          description: "2s scrape probe failed for 4 seconds. Triggering zero-touch self-healing."
+
+      - alert: AppUnhealthy
+        expr: vcloudheal_app_up == 0
+        for: 4s
+        labels:
+          severity: critical
+        annotations:
+          summary: "FastAPI application unhealthy on {{ $labels.instance }}"
+          description: "Application health probe failed. Draining HAProxy backend and restarting service."
+
+  - name: vcloudheal_auto_scaling
+    rules:
+      - alert: HighCPUUtilization
+        expr: avg(100 - (avg by(instance)(rate(node_cpu_seconds_total{mode="idle",job="node_exporter"}[20s])) * 100)) > 80
+        for: 20s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Cluster 20s moving-average CPU exceeded 80%"
+          description: "Sustained CPU overload detected. Requesting CoW linked-clone scale-up or AWS burst."
+
+      - alert: LowCPUUtilization
+        expr: avg(100 - (avg by(instance)(rate(node_cpu_seconds_total{mode="idle",job="node_exporter"}[20s])) * 100)) < 25
+        for: 20s
+        labels:
+          severity: info
+        annotations:
+          summary: "Cluster 20s moving-average CPU below 25%"
+          description: "Sustained low utilization detected. Evaluating safe scale-down preserving min=2."

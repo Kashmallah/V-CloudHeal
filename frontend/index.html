@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>V-CloudHeal | Private Cloud Self-Healing & Auto-Scaling Control Plane</title>
+  <link rel="stylesheet" href="/css/styles.css?v=20261213" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+  <script src="/js/api.js?v=20261213" defer></script>
+  <script src="/js/charts.js?v=20261213" defer></script>
+  <script src="/js/scene3d.js?v=20261213" defer></script>
+  <script src="/js/app.js?v=20261213" defer></script>
+</head>
+<body>
+  <!-- Authentication Modal Overlay -->
+  <div id="auth-overlay" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-mark">VH</div>
+        <div>
+          <h1 id="auth-title">V-CloudHeal Control Plane</h1>
+          <p class="muted">Automated Self-Healing &amp; Auto-Scaling Private Cloud</p>
+        </div>
+      </div>
+
+      <form id="login-form" class="auth-form">
+        <label for="login-username">Username</label>
+        <input id="login-username" name="username" type="text" autocomplete="username" required placeholder="username" />
+
+        <label for="login-password">Password</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required placeholder="password" />
+
+        <div id="login-error" class="alert-banner error hidden" role="alert"></div>
+
+        <button type="submit" class="btn btn-primary full-width">Sign In to NOC Dashboard</button>
+      </form>
+
+      <div class="auth-presets">
+        <span class="muted">Demo Accounts (RBAC Verification):</span>
+        <div class="preset-row">
+          <button type="button" class="btn btn-ghost btn-xs" data-preset="admin">Admin</button>
+          <button type="button" class="btn btn-ghost btn-xs" data-preset="operator">Operator</button>
+          <button type="button" class="btn btn-ghost btn-xs" data-preset="viewer">Viewer (Read-Only)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top Control Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand-mark">VH</div>
+      <div>
+        <div class="brand-title">
+          V-CloudHeal
+          <span id="env-mode-badge" class="pill pill-info">—</span>
+          <span id="db-backend-badge" class="pill pill-neutral">—</span>
+        </div>
+        <div class="brand-sub">3-Tier Private Cloud &bull; Dynamic Load Balancing &bull; CoW Linked Clones &bull; Hybrid Cloud</div>
+      </div>
+    </div>
+
+    <div class="topbar-center">
+      <div class="closed-loop-pill" title="5-Stage Closed-Loop Orchestration Pipeline">
+        <span class="pulse-dot" id="ws-pulse"></span>
+        <span class="mono" id="pipeline-stage">Connecting...</span>
+        <span class="muted mono" id="tick-counter">tick #0</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <label class="toggle-chip" title="Toggle Automated Self-Healing">
+        <input type="checkbox" id="toggle-auto-heal" checked />
+        <span>Auto-Heal</span>
+      </label>
+      <label class="toggle-chip" title="Toggle Automated CPU Auto-Scaling">
+        <input type="checkbox" id="toggle-auto-scale" checked />
+        <span>Auto-Scale</span>
+      </label>
+      <div class="user-badge">
+        <span id="current-user-name">—</span>
+        <span id="current-user-role" class="pill pill-neutral">—</span>
+      </div>
+      <button id="logout-btn" type="button" class="btn btn-ghost btn-sm">Sign Out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- 5-Stage Closed-Loop Orchestration Stepper (Proposal Figure 4) -->
+    <section class="panel closed-loop-bar" aria-label="5-Stage Closed-Loop Orchestration Workflow">
+      <div class="stepper" id="closed-loop-stepper">
+        <div class="step-item" data-stage="1">
+          <span class="step-num">1</span>
+          <div><strong>Telemetry Collection</strong><div class="muted">2s scrape &bull; CPU / RAM / /health</div></div>
+        </div>
+        <div class="step-arrow">&rarr;</div>
+        <div class="step-item" data-stage="2">
+          <span class="step-num">2</span>
+          <div><strong>Alert Evaluation</strong><div class="muted">20s avg &bull; &gt;80% / &lt;25% / Down</div></div>
+        </div>
+        <div class="step-arrow">&rarr;</div>
+        <div class="step-item" data-stage="3">
+          <span class="step-num">3</span>
+          <div><strong>Orchestration Decision</strong><div class="muted">Cooldown &bull; Anti-Flapping Lock</div></div>
+        </div>
+        <div class="step-arrow">&rarr;</div>
+        <div class="step-item" data-stage="4">
+          <span class="step-num">4</span>
+          <div><strong>Infrastructure Actuation</strong><div class="muted">vmrun CoW &bull; HAProxy &bull; EC2</div></div>
+        </div>
+        <div class="step-arrow">&rarr;</div>
+        <div class="step-item active" data-stage="5">
+          <span class="step-num">5</span>
+          <div><strong>Health Verification</strong><div class="muted">GET /health &bull; Pool Restore</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Overview Grid -->
+    <section class="kpi-grid" aria-label="Infrastructure Key Performance Indicators">
+      <article class="kpi-card">
+        <div class="kpi-label">Active App Pool</div>
+        <div class="kpi-value mono" id="kpi-apps">—</div>
+        <div class="kpi-sub" id="kpi-apps-sub">Loading pool state...</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">Moving Avg CPU</div>
+        <div class="kpi-value mono" id="kpi-cpu">—</div>
+        <div class="kpi-sub" id="kpi-cpu-sub">Loading thresholds...</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">Measured MTTR / MTTD</div>
+        <div class="kpi-value mono" id="kpi-mttr">—</div>
+        <div class="kpi-sub" id="kpi-heal-sub">Awaiting telemetry...</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">CoW Clone Storage Saved</div>
+        <div class="kpi-value mono" id="kpi-cow">—</div>
+        <div class="kpi-sub" id="kpi-cow-sub">Measuring disk delta...</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">Hybrid AWS EC2 Burst</div>
+        <div class="kpi-value mono" id="kpi-cloud">—</div>
+        <div class="kpi-sub" id="kpi-cloud-sub">Checking cloud state...</div>
+      </article>
+    </section>
+
+    <!-- Chaos & Workload Demo Toolbar -->
+    <section class="panel chaos-bar" aria-label="Chaos Engineering and Workload Simulator">
+      <div class="chaos-header">
+        <div>
+          <h2>Closed-Loop Orchestration &amp; Fault Injection Lab</h2>
+          <p class="muted">Select any active node to test real CPU load scaling, process kill recovery, or live VIP traffic swapping.</p>
+        </div>
+        <div class="chaos-actions">
+          <select id="chaos-target-vm" class="select-input" aria-label="Target App VM" title="Select which Application VM to target for fault injection or alerts"></select>
+          <button id="btn-load-high" type="button" class="btn btn-warning" title="Sets sustained 88% CPU load across active App VMs so moving average crosses 80% scale-up threshold">Spike Load (88% CPU)</button>
+          <button id="btn-load-low" type="button" class="btn btn-info" title="Drops CPU load to 14% across App VMs to evaluate scale-down (<25%)">Drop Load (14% CPU)</button>
+          <button id="btn-eval-scale" type="button" class="btn btn-primary" title="Immediately runs the Auto-Scaling decision engine (C_avg vs 80%/25%) bypassing cooldown">Evaluate Scale Now</button>
+          <button id="btn-crash-target" type="button" class="btn btn-danger" title="Marks target VM /health endpoint as 503 Unhealthy so the 2s loop drains HAProxy and self-heals it">Fault Target (503)</button>
+          <button id="btn-kill-target" type="button" class="btn btn-danger" title="Powers off the target VMware VM / kills the OS worker process so self-healing restarts it automatically">Power Off / Kill Target</button>
+          <button id="btn-route-haproxy" type="button" class="btn btn-success" title="Sends 1 real HTTP request through VIP (:8000) to the next healthy backend worker">Send VIP Request</button>
+          <button id="btn-burst-haproxy" type="button" class="btn btn-success" title="Sends 10 live HTTP requests through VIP (:8000) to prove round-robin load balancing & zero-drop failover">Burst 10 VIP Requests</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Charts Row -->
+    <section class="grid-two-col">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>Cluster CPU Moving Average C_avg(t)</h3>
+            <p class="muted" id="cpu-chart-subtitle">Live telemetry window &amp; anti-flapping thresholds</p>
+          </div>
+          <span class="pill pill-neutral mono" id="cooldown-badge">Cooldown: —</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="cpu-chart"></canvas>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>VM Resource Utilization &amp; Live Telemetry</h3>
+            <p class="muted">CPU &amp; Memory utilization across all active infrastructure nodes</p>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="vm-chart"></canvas>
+        </div>
+      </article>
+    </section>
+
+    <!-- 3D Interactive Cluster & VM Switching Visualizer -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h3>3D Live Cloud Cluster &amp; VM Traffic Switching Visualizer</h3>
+          <p class="muted" id="topology-subtitle">Drag to orbit 3D view &bull; Click any 3D VM block to inspect &bull; Watch live traffic switch between VMs</p>
+        </div>
+        <div class="fw-tester">
+          <label class="toggle-chip" title="Continuously send real VIP requests to watch 3D packet switching live">
+            <input type="checkbox" id="toggle-3d-stream" />
+            <span>Live 3D Traffic Stream</span>
+          </label>
+          <label class="toggle-chip" title="Slowly orbit the 3D camera automatically">
+            <input type="checkbox" id="toggle-3d-orbit" />
+            <span>Auto-Orbit</span>
+          </label>
+          <button id="btn-3d-reset" type="button" class="btn btn-ghost btn-sm">Reset 3D View</button>
+          <button id="btn-test-dmz-app" type="button" class="btn btn-ghost btn-sm">Verify DMZ &rarr; App</button>
+          <button id="btn-test-dmz-db" type="button" class="btn btn-ghost btn-sm">Test Blocked DMZ &rarr; DB</button>
+        </div>
+      </div>
+      <div class="scene3d-wrap">
+        <canvas id="cluster-3d-canvas"></canvas>
+      </div>
+      <div id="topology-grid" class="topology-grid mt-lg"></div>
+      <div id="fw-result" class="fw-result hidden"></div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" role="tablist" aria-label="Control Plane Views">
+      <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="tab-vms">VM Inventory &amp; Lifecycle</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-vmware">VMware &amp; Cluster Setup</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-haproxy">HAProxy Runtime Pool</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-healing">Self-Healing &amp; Alerts</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-scaling">Auto-Scaling &amp; AWS Burst</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-audit">Audit Log &amp; Benchmarks</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-tests">Evaluation Suite (TC-01..TC-13)</button>
+    </nav>
+
+    <!-- Tab 1: VM Inventory -->
+    <section id="tab-vms" class="tab-panel active panel">
+      <div class="panel-header">
+        <h3>Virtual Machine Inventory</h3>
+        <button id="btn-toggle-add-vm" type="button" class="btn btn-primary btn-sm">+ Register VM / Node</button>
+      </div>
+
+      <form id="add-vm-form" class="config-form mb-lg hidden">
+        <div class="form-row">
+          <label for="new-vm-id">VM ID</label>
+          <input id="new-vm-id" type="text" required placeholder="VM-APP-05" />
+        </div>
+        <div class="form-row">
+          <label for="new-vm-name">Display Name</label>
+          <input id="new-vm-name" type="text" required placeholder="Application Server 05" />
+        </div>
+        <div class="form-row">
+          <label for="new-vm-ip">IP Address</label>
+          <input id="new-vm-ip" type="text" required placeholder="192.168.20.25" />
+        </div>
+        <div class="form-row">
+          <label for="new-vm-tier">Network Tier</label>
+          <select id="new-vm-tier" class="select-input">
+            <option value="Application">Application</option>
+            <option value="DMZ">DMZ</option>
+            <option value="Database">Database</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="new-vm-role">Role</label>
+          <select id="new-vm-role" class="select-input">
+            <option value="app_server">app_server</option>
+            <option value="load_balancer">load_balancer</option>
+            <option value="database">database</option>
+            <option value="golden_base">golden_base</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="new-vm-vmx">VMX Path (Optional)</label>
+          <input id="new-vm-vmx" type="text" placeholder="Path to .vmx on disk" />
+        </div>
+        <button type="submit" class="btn btn-success">Save &amp; Register VM</button>
+      </form>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>VM ID</th>
+              <th>Tier / Endpoint</th>
+              <th>Clone Type</th>
+              <th>State</th>
+              <th>CPU / RAM</th>
+              <th>Disk Used</th>
+              <th>HAProxy</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="vm-table-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab 2: VMware & Cluster Setup -->
+    <section id="tab-vmware" class="tab-panel hidden panel">
+      <div class="grid-two-col">
+        <div>
+          <div class="panel-header">
+            <div>
+              <h3>Hypervisor &amp; Runtime Mode</h3>
+              <p class="muted">Switch between Local Live Multi-Process mode and VMware Workstation Pro (`vmrun`) mode</p>
+            </div>
+            <button id="btn-refresh-vmware" type="button" class="btn btn-ghost btn-sm">Rescan Host</button>
+          </div>
+
+          <div id="vmware-readiness-box" class="event-card mb-lg">Loading VMware readiness...</div>
+
+          <div class="preset-row mb-lg">
+            <button id="btn-mode-local" type="button" class="btn btn-info btn-sm">Use Local Live Processes</button>
+            <button id="btn-mode-vmware" type="button" class="btn btn-primary btn-sm">Use VMware Workstation (vmrun)</button>
+            <button id="btn-sync-vmware" type="button" class="btn btn-success btn-sm">Sync Running VMware IPs</button>
+          </div>
+
+          <div class="panel-header">
+            <h3>Environment &amp; Network Configuration (.env)</h3>
+          </div>
+          <form id="vmware-config-form" class="config-form">
+            <div class="form-row">
+              <label for="vmw-base-dir">VMware Base Directory</label>
+              <input id="vmw-base-dir" type="text" />
+            </div>
+            <div class="form-row">
+              <label for="vmw-golden-vmx">Golden Base .vmx Path</label>
+              <input id="vmw-golden-vmx" type="text" />
+            </div>
+            <div class="form-row">
+              <label for="vmw-snapshot">Golden Snapshot Name</label>
+              <input id="vmw-snapshot" type="text" />
+            </div>
+            <div class="form-row">
+              <label for="vmw-dmz-sub">DMZ Subnet</label>
+              <input id="vmw-dmz-sub" type="text" />
+            </div>
+            <div class="form-row">
+              <label for="vmw-app-sub">Application Subnet</label>
+              <input id="vmw-app-sub" type="text" />
+            </div>
+            <div class="form-row">
+              <label for="vmw-db-sub">Database Subnet</label>
+              <input id="vmw-db-sub" type="text" />
+            </div>
+            <div class="form-row">
+              <label for="vmw-lb-ip">Load Balancer IP</label>
+              <input id="vmw-lb-ip" type="text" />
+            </div>
+            <div class="form-row">
+              <label for="vmw-db-ip">Database IP</label>
+              <input id="vmw-db-ip" type="text" />
+            </div>
+            <button type="submit" class="btn btn-primary">Save &amp; Persist to .env</button>
+          </form>
+        </div>
+
+        <div>
+          <div class="panel-header">
+            <div>
+              <h3>Discovered Host VMware Machines (<code>*.vmx</code>)</h3>
+              <p class="muted">Real VMware VMs detected on this computer; bind any `.vmx` to a V-CloudHeal role, snapshot it, or push the app agent</p>
+            </div>
+          </div>
+          <div class="config-form mb-lg" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
+            <div class="form-row">
+              <label for="vmw-guest-user">Guest SSH/OS User</label>
+              <input id="vmw-guest-user" type="text" placeholder="ubuntu" />
+            </div>
+            <div class="form-row">
+              <label for="vmw-guest-pass">Guest Password (for Deploy Agent)</label>
+              <input id="vmw-guest-pass" type="password" placeholder="Guest OS password" />
+            </div>
+          </div>
+          <div id="vmware-discovered-list" class="stack-list"></div>
+
+          <div class="panel-header mt-lg">
+            <div>
+              <h3>ISO Images &amp; CoW Linked-Clone Provisioner</h3>
+              <p class="muted">Attach an Ubuntu/Cloud-Init ISO or create &amp; boot a new VMware CoW Linked Clone</p>
+            </div>
+          </div>
+          <div class="config-form mb-lg">
+            <div class="form-row">
+              <label for="iso-select">Available .iso Image</label>
+              <select id="iso-select" class="select-input"></select>
+            </div>
+            <div class="form-row">
+              <label for="iso-vmx-select">Target .vmx File</label>
+              <select id="iso-vmx-select" class="select-input"></select>
+            </div>
+            <button id="btn-attach-iso" type="button" class="btn btn-info btn-sm">Attach ISO to VMX</button>
+          </div>
+          <div class="config-form mb-lg">
+            <div class="form-row">
+              <label for="clone-new-id">New Clone VM ID</label>
+              <input id="clone-new-id" type="text" value="VM-APP-04" />
+            </div>
+            <div class="form-row checkbox-row">
+              <label for="clone-open-gui">Open VMware GUI Console Window</label>
+              <input id="clone-open-gui" type="checkbox" checked />
+            </div>
+            <button id="btn-create-clone" type="button" class="btn btn-success btn-sm">Provision &amp; Boot CoW Clone</button>
+          </div>
+          <div class="config-form">
+            <div class="form-row">
+              <label for="iso-new-vm-id">Boot New VM from ISO</label>
+              <input id="iso-new-vm-id" type="text" value="VM-ISO-01" />
+            </div>
+            <div class="form-row">
+              <label for="iso-boot-select">Bootable .iso Image</label>
+              <select id="iso-boot-select" class="select-input"></select>
+            </div>
+            <div class="form-row checkbox-row">
+              <label for="iso-boot-gui">Launch VMware GUI on Create</label>
+              <input id="iso-boot-gui" type="checkbox" checked />
+            </div>
+            <button id="btn-create-from-iso" type="button" class="btn btn-primary btn-sm">Create &amp; Boot ISO VM</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: HAProxy Runtime Pool -->
+    <section id="tab-haproxy" class="tab-panel hidden panel">
+      <div class="panel-header">
+        <div>
+          <h3>Dynamic Load Balancer Runtime Pool (<code>app_backend</code>)</h3>
+          <p class="muted" id="haproxy-vip-meta">Loading VIP state...</p>
+        </div>
+        <div class="preset-row">
+          <button id="btn-haproxy-probe" type="button" class="btn btn-primary btn-sm">Dispatch 1 HTTP Request via VIP</button>
+          <button id="btn-haproxy-burst" type="button" class="btn btn-success btn-sm">Burst 10 Requests (Verify Swap)</button>
+        </div>
+      </div>
+      <div id="haproxy-probe-out" class="alert-banner info hidden"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Backend Server</th>
+              <th>Address</th>
+              <th>VM State</th>
+              <th>Runtime State</th>
+              <th>Weight</th>
+              <th>Requests</th>
+              <th>Latency</th>
+              <th>Runtime Controls</th>
+            </tr>
+          </thead>
+          <tbody id="haproxy-table-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab 4: Self-Healing & Alerts -->
+    <section id="tab-healing" class="tab-panel hidden panel">
+      <div class="grid-two-col">
+        <div>
+          <div class="panel-header">
+            <h3>Self-Healing Recovery Events</h3>
+          </div>
+          <div id="recovery-list" class="stack-list"></div>
+        </div>
+        <div>
+          <div class="panel-header">
+            <h3>Prometheus Alertmanager Stream</h3>
+            <button id="btn-send-webhook" type="button" class="btn btn-warning btn-sm">Send Webhook for Selected Target</button>
+          </div>
+          <div id="alerts-list" class="stack-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 5: Auto-Scaling & AWS Burst -->
+    <section id="tab-scaling" class="tab-panel hidden panel">
+      <div class="grid-two-col">
+        <div>
+          <div class="panel-header">
+            <h3>Auto-Scaling Policy &amp; Anti-Flapping Config</h3>
+          </div>
+          <form id="scaling-config-form" class="config-form">
+            <div class="form-row">
+              <label for="cfg-up">Scale-Up Threshold (%)</label>
+              <input id="cfg-up" type="number" min="50" max="99" step="1" value="80" />
+            </div>
+            <div class="form-row">
+              <label for="cfg-down">Scale-Down Threshold (%)</label>
+              <input id="cfg-down" type="number" min="5" max="60" step="1" value="25" />
+            </div>
+            <div class="form-row">
+              <label for="cfg-cooldown">Cooldown Period (seconds)</label>
+              <input id="cfg-cooldown" type="number" min="5" max="600" step="1" value="30" />
+            </div>
+            <div class="form-row">
+              <label for="cfg-min">Min App Instances</label>
+              <input id="cfg-min" type="number" min="1" max="5" step="1" value="2" />
+            </div>
+            <div class="form-row">
+              <label for="cfg-max">Max Local App Instances</label>
+              <input id="cfg-max" type="number" min="2" max="10" step="1" value="4" />
+            </div>
+            <div class="form-row checkbox-row">
+              <label for="cfg-burst">Enable AWS EC2 Hybrid Cloud Bursting</label>
+              <input id="cfg-burst" type="checkbox" checked />
+            </div>
+            <button type="submit" class="btn btn-primary">Save Policy Thresholds</button>
+          </form>
+
+          <div class="panel-header mt-lg">
+            <h3>Scaling History</h3>
+          </div>
+          <div id="scaling-events-list" class="stack-list"></div>
+        </div>
+
+        <div>
+          <div class="panel-header">
+            <div>
+              <h3>Optional Hybrid Cloud Bursting (AWS EC2 Boto3)</h3>
+              <p class="muted">Triggered automatically at local VM ceiling or manually for burst demo</p>
+            </div>
+            <button id="btn-aws-burst" type="button" class="btn btn-primary btn-sm">Launch AWS EC2 Burst</button>
+          </div>
+          <div id="cloud-instances-list" class="stack-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 6: Audit Log & Performance Benchmarks -->
+    <section id="tab-audit" class="tab-panel hidden panel">
+      <div class="panel-header">
+        <h3>Performance Targets vs Measured Outcomes (Proposal Section 15.2)</h3>
+      </div>
+      <div class="table-wrap mb-lg">
+        <table>
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Proposal Target</th>
+              <th>Measured Value</th>
+              <th>Compliance</th>
+            </tr>
+          </thead>
+          <tbody id="benchmarks-body"></tbody>
+        </table>
+      </div>
+
+      <div class="panel-header">
+        <h3>Firewall Segmentation Matrix &amp; Audit Trail</h3>
+      </div>
+      <div class="table-wrap mb-lg">
+        <table>
+          <thead>
+            <tr>
+              <th>Source</th>
+              <th>Destination</th>
+              <th>Port</th>
+              <th>Policy</th>
+              <th>Purpose</th>
+            </tr>
+          </thead>
+          <tbody id="firewall-matrix-body"></tbody>
+        </table>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Timestamp</th>
+              <th>Action</th>
+              <th>Actor</th>
+              <th>Target</th>
+              <th>Command</th>
+              <th>Result</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="audit-table-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab 7: Evaluation Suite TC-01..TC-13 -->
+    <section id="tab-tests" class="tab-panel hidden panel">
+      <div class="panel-header">
+        <div>
+          <h3>Proposal Evaluation Test Plan (TC-01 to TC-13)</h3>
+          <p class="muted">Run automated functional &amp; security checks mapped directly to Section 15 of the proposal.</p>
+        </div>
+        <button id="btn-run-tc" type="button" class="btn btn-success">Run All 13 Test Cases</button>
+      </div>
+      <div id="tc-summary" class="alert-banner info hidden"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Test ID</th>
+              <th>Scenario</th>
+              <th>Status</th>
+              <th>Evidence</th>
+              <th>Latency</th>
+            </tr>
+          </thead>
+          <tbody id="tc-table-body">
+            <tr><td colspan="5" class="muted center">Click "Run All 13 Test Cases" to execute live verification.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Live VM Inspector Modal -->
+    <div id="inspect-modal" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="inspect-title">
+      <div class="auth-card" style="max-width: 680px;">
+        <div class="panel-header">
+          <div>
+            <h2 id="inspect-title">Live VM Inspector</h2>
+            <p class="muted" id="inspect-subtitle">Checking node status...</p>
+          </div>
+          <button id="btn-close-inspect" type="button" class="btn btn-ghost btn-sm">Close</button>
+        </div>
+        <div id="inspect-body" class="stack-list"></div>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
